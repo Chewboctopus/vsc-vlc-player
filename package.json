@@ -13,7 +13,8 @@
   ],
   "activationEvents": [
     "onCommand:vsc-vlc-player.openPlayer",
-    "onLanguage:mov"
+    "onLanguage:mov",
+    "onCustomEditor:vsc-vlc-player.vlcPlayer"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -39,7 +40,19 @@
           "when": "resourceExtname =~ /\\.(mov|mp4|mkv|m4v|avi|flv|wmv)$/i"
         }
       ]
-    }
+    },
+    "customEditors": [
+      {
+        "viewType": "vsc-vlc-player.vlcPlayer",
+        "displayName": "VLC Media Player",
+        "selector": [
+          {
+            "filenamePattern": "*.{mov,mp4,mkv,m4v,avi,flv,wmv,MOV,MP4,MKV,M4V,AVI,FLV,WMV}"
+          }
+        ],
+        "priority": "default"
+      }
+    ]
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",

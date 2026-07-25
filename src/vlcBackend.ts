@@ -1,7 +1,7 @@
-import { ChildProcess, spawn } from 'child_process';
-import { EventEmitter } from 'events';
-import * as os from 'os';
-import * as path from 'path';
+import { ChildProcess, spawn } from "child_process";
+import { EventEmitter } from "events";
+import * as os from "os";
+import * as path from "path";
 
 interface VLCPlaybackState {
   isPlaying: boolean;
@@ -18,137 +18,89 @@ export class VLCBackend extends EventEmitter {
     currentTime: 0,
     duration: 0,
     volume: 100,
-    filePath: ''
+    filePath: ""
   };
 
   constructor() {
     super();
   }
 
-  /**
-   * Get VLC executable path based on platform
-   */
   private getVLCPath(): string {
     const platform = os.platform();
-    
     switch (platform) {
-      case 'darwin': // macOS
-        return '/Applications/VLC.app/Contents/MacOS/VLC';
-      case 'win32': // Windows
-        return 'C:\\Program Files\\VideoLAN\\VLC\\vlc.exe';
-      case 'linux': // Linux
-        return '/usr/bin/vlc';
-      default:
-        throw new Error(`Unsupported platform: ${platform}`);
+      case "darwin": return "/Applications/VLC.app/Contents/MacOS/VLC";
+      case "win32": return "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe";
+      case "linux": return "/usr/bin/vlc";
+      default: throw new Error(`Unsupported platform: ${platform}`);
     }
   }
 
-  /**
-   * Launch VLC with specified file
-   */
-  playFile(filePath: string): Promise<void> {
+  public playFile(filePath: string): Promise<void> {
     return new Promise((resolve, reject) => {
       try {
+        if (this.vlcProcess) {
+          try { this.vlcProcess.kill(); } catch (e) {}
+          this.vlcProcess = null;
+        }
+
         const vlcPath = this.getVLCPath();
         
-        // VLC arguments for headless playback with remote control
+        // Spawn VLC cleanly without extra interfaces blocking the main GUI loop
         const args = [
-          '--intf=rc',              // Remote control interface
-          '--rc-host=127.0.0.1:6666', // Listen on localhost
-          '--no-video-title-show',   // Don't show title
-          '--fullscreen=no',         // Don't fullscreen
+          "--no-video-title-show",
           filePath
         ];
 
-        this.vlcProcess = spawn(vlcPath, args);
-
-        this.vlcProcess.on('error', (err) => {
-          console.error('VLC process error:', err);
-          this.emit('error', err);
-          reject(err);
+        this.vlcProcess = spawn(vlcPath, args, {
+          detached: true,
+          stdio: "ignore"
         });
 
-        this.vlcProcess.on('exit', (code) => {
-          console.log(`VLC exited with code ${code}`);
-          this.vlcProcess = null;
-          this.emit('playerClosed');
-        });
+        this.vlcProcess.unref();
 
         this.playbackState.filePath = filePath;
         this.playbackState.isPlaying = true;
-        this.emit('playbackStarted', filePath);
+        this.emit("playbackStarted", filePath);
 
         resolve();
       } catch (error) {
-        console.error('Failed to launch VLC:', error);
+        console.error("Failed to launch VLC:", error);
         reject(error);
       }
     });
   }
 
-  /**
-   * Send command to VLC via RC interface
-   */
-  sendCommand(command: string): void {
-    if (!this.vlcProcess || !this.vlcProcess.stdin) {
-      console.warn('VLC process not available');
-      return;
-    }
+  sendCommand(command: string): void {}
 
-    try {
-      this.vlcProcess.stdin.write(`${command}\n`);
-    } catch (error) {
-      console.error('Failed to send command to VLC:', error);
-    }
-  }
-
-  /**
-   * Playback controls
-   */
   pause(): void {
-    this.sendCommand('pause');
     this.playbackState.isPlaying = false;
-    this.emit('pauseStateChanged', false);
+    this.emit("pauseStateChanged", false);
   }
 
   resume(): void {
-    this.sendCommand('play');
     this.playbackState.isPlaying = true;
-    this.emit('pauseStateChanged', true);
+    this.emit("pauseStateChanged", true);
   }
 
   stop(): void {
-    this.sendCommand('stop');
+    if (this.vlcProcess) {
+      try { this.vlcProcess.kill(); } catch (e) {}
+      this.vlcProcess = null;
+    }
     this.playbackState.isPlaying = false;
+    this.emit("playerClosed");
   }
 
-  seek(seconds: number): void {
-    this.sendCommand(`seek ${Math.floor(seconds)}`);
-    this.playbackState.currentTime = seconds;
-    this.emit('seeked', seconds);
-  }
+  seek(seconds: number): void {}
+  setVolume(volume: number): void {}
 
-  setVolume(volume: number): void {
-    // Volume 0-100
-    const vlcVolume = Math.max(0, Math.min(100, volume));
-    this.sendCommand(`volume ${vlcVolume}`);
-    this.playbackState.volume = vlcVolume;
-    this.emit('volumeChanged', vlcVolume);
-  }
-
-  /**
-   * Get current playback state
-   */
   getPlaybackState(): VLCPlaybackState {
     return { ...this.playbackState };
   }
 
-  /**
-   * Shutdown VLC process
-   */
   shutdown(): void {
     if (this.vlcProcess) {
-      this.sendCommand('quit');
+      try { this.vlcProcess.kill(); } catch (e) {}
       this.vlcProcess = null;
     }
   }

@@ -1,33 +1,51 @@
-import * as vscode from 'vscode';
-import * as path from 'path';
-import { VLCBackend } from '../vlcBackend';
+import * as vscode from "vscode";
+import * as path from "path";
+import { VLCBackend } from "../vlcBackend";
 
 export class VLCPlayerPanel {
-  public static readonly viewType = 'vlcPlayer';
+  public static readonly viewType = "vlcPlayer";
   private panel: vscode.WebviewPanel;
   private vlcBackend: VLCBackend;
   private disposables: vscode.Disposable[] = [];
-  private currentFilePath: string = '';
-  private currentFileName: string = '';
+  private currentFilePath: string = "";
+  private currentFileName: string = "";
+  private streamPort: number = 0;
 
   private onDidDisposeEmitter = new vscode.EventEmitter<void>();
   public readonly onDidDispose = this.onDidDisposeEmitter.event;
 
   constructor(
     private extensionUri: vscode.Uri,
-    vlcBackend: VLCBackend
+    vlcBackend: VLCBackend,
+    existingPanel?: vscode.WebviewPanel,
+    streamPort: number = 0
   ) {
     this.vlcBackend = vlcBackend;
+    this.streamPort = streamPort;
 
-    this.panel = vscode.window.createWebviewPanel(
-      VLCPlayerPanel.viewType,
-      'VLC Media Player',
-      vscode.ViewColumn.Two,
-      {
+    if (existingPanel) {
+      this.panel = existingPanel;
+      this.panel.webview.options = {
         enableScripts: true,
-        localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media')]
-      }
-    );
+        localResourceRoots: [
+          vscode.Uri.joinPath(this.extensionUri, "media"),
+          vscode.Uri.file("/")
+        ]
+      };
+    } else {
+      this.panel = vscode.window.createWebviewPanel(
+        VLCPlayerPanel.viewType,
+        "Media Player",
+        vscode.ViewColumn.Active,
+        {
+          enableScripts: true,
+          localResourceRoots: [
+            vscode.Uri.joinPath(this.extensionUri, "media"),
+            vscode.Uri.file("/")
+          ]
+        }
+      );
+    }
 
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
     this.panel.webview.onDidReceiveMessage(
@@ -35,331 +53,234 @@ export class VLCPlayerPanel {
       null,
       this.disposables
     );
-
-    // Listen to VLC backend events
-    this.vlcBackend.on('playbackStarted', (filePath) => {
-      this.postMessage({ command: 'playbackStarted', filePath });
-    });
-
-    this.vlcBackend.on('pauseStateChanged', (isPaused) => {
-      this.postMessage({ command: 'pauseStateChanged', isPaused });
-    });
-
-    this.vlcBackend.on('playerClosed', () => {
-      this.postMessage({ command: 'playerClosed' });
-    });
   }
 
   public loadVideo(filePath: string, fileName: string): void {
+    const fileUri = vscode.Uri.file(filePath);
+    const webviewSrc = this.panel.webview.asWebviewUri(fileUri);
+
     this.currentFilePath = filePath;
     this.currentFileName = fileName;
+    this.panel.title = fileName;
 
-    // Update panel title
-    this.panel.title = `VLC - ${fileName}`;
+    const ext = path.extname(filePath).toLowerCase();
+    const isNativeBrowserSupported = ext === ".mp4" || ext === ".webm" || ext === ".ogg";
 
-    // Load the webview content
-    this.updateWebviewContent();
+    let videoSrc: string;
+    if (isNativeBrowserSupported) {
+      videoSrc = webviewSrc.toString();
+    } else if (this.streamPort > 0) {
+      videoSrc = `http://127.0.0.1:${this.streamPort}/stream?file=${encodeURIComponent(filePath)}`;
+    } else {
+      videoSrc = webviewSrc.toString();
+    }
 
-    // Start playback
-    this.vlcBackend.playFile(filePath).catch((err) => {
-      vscode.window.showErrorMessage(`Failed to play file: ${err.message}`);
-    });
+    this.panel.webview.html = this.getHtmlContent(
+      videoSrc,
+      fileName,
+      filePath,
+      isNativeBrowserSupported,
+      this.streamPort
+    );
   }
 
   public reveal(): void {
-    this.panel.reveal(vscode.ViewColumn.Two);
+    this.panel.reveal(vscode.ViewColumn.Active);
   }
 
-  private updateWebviewContent(): void {
-    this.panel.webview.html = this.getHtmlContent();
-  }
-
-  private getHtmlContent(): string {
-    const nonce = this.getNonce();
+  private getHtmlContent(
+    videoSrc: string,
+    fileName: string,
+    filePath: string,
+    isNativeBrowserSupported: boolean,
+    streamPort: number
+  ): string {
+    const statusUrl = `http://127.0.0.1:${streamPort}/status`;
 
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src http://127.0.0.1:* https: vscode-webview:; connect-src http://127.0.0.1:* https:; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'">
-    <title>VLC Media Player</title>
+    <title>${fileName}</title>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-        
+        * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            background: #1e1e1e;
-            color: #e0e0e0;
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            padding: 20px;
-        }
-        
-        .player-container {
+            background: #111111;
+            color: #cccccc;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             display: flex;
             flex-direction: column;
-            gap: 20px;
-            max-width: 800px;
-            margin: 0 auto;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 12px;
         }
-        
-        .video-info {
-            background: #252526;
-            padding: 15px;
-            border-radius: 4px;
-            border-left: 3px solid #007acc;
-        }
-        
-        .video-info h2 {
-            font-size: 18px;
-            margin-bottom: 8px;
-            color: #fff;
-        }
-        
-        .video-info p {
-            font-size: 12px;
-            color: #a0a0a0;
-        }
-        
-        .controls {
-            background: #252526;
-            padding: 15px;
-            border-radius: 4px;
+        .container {
+            width: 100%;
+            max-width: 1024px;
             display: flex;
             flex-direction: column;
-            gap: 12px;
-        }
-        
-        .button-group {
-            display: flex;
             gap: 10px;
-            flex-wrap: wrap;
         }
-        
-        button {
-            background: #007acc;
-            color: white;
-            border: none;
-            padding: 8px 16px;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 13px;
-            transition: background 0.2s;
+        .video-wrapper {
+            position: relative;
+            width: 100%;
+            background: #000;
+            border-radius: 6px;
+            overflow: hidden;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+            display: flex;
+            justify-content: center;
+            align-items: center;
         }
-        
-        button:hover {
-            background: #005a9e;
+        video {
+            width: 100%;
+            max-height: 76vh;
+            display: block;
+            outline: none;
         }
-        
-        button:active {
-            background: #003d7a;
+        .info-bar {
+            background: #181818;
+            padding: 8px 14px;
+            border-radius: 5px;
+            display: flex;
+            flex-direction: row;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            border: 1px solid #252525;
         }
-        
-        button.secondary {
-            background: #464647;
+        .file-details {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            overflow: hidden;
+            flex-grow: 1;
         }
-        
-        button.secondary:hover {
-            background: #575758;
-        }
-        
-        .control-row {
+        .filename-row {
             display: flex;
             align-items: center;
-            gap: 10px;
+            gap: 8px;
         }
-        
-        .control-row label {
-            font-size: 12px;
-            min-width: 60px;
+        .filename {
+            font-size: 13px;
+            font-weight: 600;
+            color: #ffffff;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
-        
-        input[type="range"] {
-            flex: 1;
-            cursor: pointer;
+        .badge {
+            background: #e67e22;
+            color: #fff;
+            font-size: 9px;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-weight: 600;
+            white-space: nowrap;
         }
-        
-        input[type="range"]::-webkit-slider-thumb {
-            appearance: none;
-            width: 12px;
-            height: 12px;
-            border-radius: 50%;
-            background: #007acc;
-            cursor: pointer;
+        .filepath {
+            font-size: 10px;
+            color: #666666;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 580px;
         }
-        
-        input[type="range"]::-moz-range-thumb {
-            width: 12px;
-            height: 12px;
-            border-radius: 50%;
-            background: #007acc;
-            cursor: pointer;
+        .button-group {
+            display: flex;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .btn {
+            color: #ffffff;
             border: none;
+            padding: 6px 12px;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 11px;
+            font-weight: 600;
+            white-space: nowrap;
+            transition: opacity 0.15s;
         }
-        
-        .status-message {
-            padding: 10px;
-            border-radius: 4px;
-            font-size: 12px;
+        .btn:hover {
+            opacity: 0.9;
+        }
+        .btn-vlc {
+            background: #d35400;
+        }
+        .btn-finder {
+            background: #2c3e50;
+        }
+        .status-badge {
+            font-size: 9px;
+            color: #3fcf8e;
+            font-family: monospace;
             display: none;
-        }
-        
-        .status-message.show {
-            display: block;
-        }
-        
-        .status-message.info {
-            background: #003d7a;
-            color: #4fc1ff;
-        }
-        
-        .status-message.success {
-            background: #1b4d1b;
-            color: #4ec94e;
-        }
-        
-        .status-message.error {
-            background: #4d1b1b;
-            color: #ff6b6b;
         }
     </style>
 </head>
 <body>
-    <div class="player-container">
-        <div class="video-info">
-            <h2>Now Playing</h2>
-            <p id="fileName">Waiting for file...</p>
-            <p id="filePath" style="font-size: 11px; margin-top: 5px; color: #808080;"></p>
+    <div class="container">
+        <div class="video-wrapper">
+            <video id="player" controls autoplay preload="auto">
+                <source src="${videoSrc}">
+            </video>
         </div>
-        
-        <div class="controls">
+        <div class="info-bar">
+            <div class="file-details">
+                <div class="filename-row">
+                    <div class="filename" title="${fileName}">${fileName}</div>
+                    ${!isNativeBrowserSupported ? '<span class="badge">FFmpeg Stream</span>' : ''}
+                    <div id="streamStatus" class="status-badge">Connecting...</div>
+                </div>
+                <div class="filepath" title="${filePath}">${filePath}</div>
+            </div>
             <div class="button-group">
-                <button id="playBtn">▶ Play</button>
-                <button id="pauseBtn">⏸ Pause</button>
-                <button id="stopBtn">⏹ Stop</button>
+                <button id="revealFinder" class="btn btn-finder">Reveal in Finder</button>
+                <button id="openVLC" class="btn btn-vlc">Open in VLC</button>
             </div>
-            
-            <div class="control-row">
-                <label>Volume:</label>
-                <input type="range" id="volumeSlider" min="0" max="100" value="100">
-                <span id="volumeValue" style="min-width: 30px; text-align: right;">100%</span>
-            </div>
-            
-            <div class="control-row">
-                <label>Position:</label>
-                <input type="range" id="seekSlider" min="0" max="100" value="0">
-                <span id="timeDisplay" style="min-width: 40px; text-align: right;">0:00</span>
-            </div>
-            
-            <div id="statusMessage" class="status-message"></div>
         </div>
     </div>
-    
-    <script nonce="${nonce}">
+    <script>
         const vscode = acquireVsCodeApi();
-        
-        // UI Elements
-        const playBtn = document.getElementById('playBtn');
-        const pauseBtn = document.getElementById('pauseBtn');
-        const stopBtn = document.getElementById('stopBtn');
-        const volumeSlider = document.getElementById('volumeSlider');
-        const seekSlider = document.getElementById('seekSlider');
-        const fileNameEl = document.getElementById('fileName');
-        const filePathEl = document.getElementById('filePath');
-        const statusMessage = document.getElementById('statusMessage');
-        
-        // Event listeners
-        playBtn.addEventListener('click', () => {
-            vscode.postMessage({ command: 'play' });
+        const streamStatus = document.getElementById("streamStatus");
+        const video = document.getElementById("player");
+
+        document.getElementById("openVLC").addEventListener("click", () => {
+            vscode.postMessage({ command: "launchVLC" });
         });
-        
-        pauseBtn.addEventListener('click', () => {
-            vscode.postMessage({ command: 'pause' });
+
+        document.getElementById("revealFinder").addEventListener("click", () => {
+            vscode.postMessage({ command: "revealInFinder" });
         });
-        
-        stopBtn.addEventListener('click', () => {
-            vscode.postMessage({ command: 'stop' });
-        });
-        
-        volumeSlider.addEventListener('change', (e) => {
-            const volume = parseInt(e.target.value);
-            document.getElementById('volumeValue').textContent = volume + '%';
-            vscode.postMessage({ command: 'setVolume', volume });
-        });
-        
-        seekSlider.addEventListener('change', (e) => {
-            const position = parseFloat(e.target.value);
-            vscode.postMessage({ command: 'seek', position });
-        });
-        
-        // Handle messages from extension
-        window.addEventListener('message', (e) => {
-            const { command, data } = e.data;
-            
-            switch (command) {
-                case 'updateFileInfo':
-                    fileNameEl.textContent = data.fileName;
-                    filePathEl.textContent = data.filePath;
-                    showStatus('File loaded: ' + data.fileName, 'success');
-                    break;
-                case 'playbackStarted':
-                    showStatus('Playback started', 'info');
-                    break;
-                case 'playerClosed':
-                    showStatus('Player closed', 'info');
-                    break;
-            }
-        });
-        
-        function showStatus(message, type = 'info') {
-            statusMessage.textContent = message;
-            statusMessage.className = 'status-message show ' + type;
-            setTimeout(() => {
-                statusMessage.classList.remove('show');
-            }, 3000);
-        }
-        
-        // Initial setup
-        showStatus('VLC player ready. Open a video file to start.', 'info');
+
+        // Query status endpoint to verify backend health
+        fetch("${statusUrl}")
+            .then(res => res.json())
+            .then(data => {
+                streamStatus.style.display = "inline-block";
+                streamStatus.innerText = "ONLINE";
+            })
+            .catch(err => {
+                streamStatus.style.display = "inline-block";
+                streamStatus.style.color = "#ff5555";
+                streamStatus.innerText = "OFFLINE";
+            });
     </script>
 </body>
 </html>`;
   }
 
   private handleMessage(message: any): void {
-    switch (message.command) {
-      case 'play':
-        this.vlcBackend.resume();
-        break;
-      case 'pause':
-        this.vlcBackend.pause();
-        break;
-      case 'stop':
-        this.vlcBackend.stop();
-        break;
-      case 'setVolume':
-        this.vlcBackend.setVolume(message.volume);
-        break;
-      case 'seek':
-        this.vlcBackend.seek(message.position);
-        break;
+    if (message.command === "launchVLC") {
+      this.vlcBackend.playFile(this.currentFilePath);
+    } else if (message.command === "revealInFinder") {
+      const fileUri = vscode.Uri.file(this.currentFilePath);
+      vscode.commands.executeCommand("revealFileInOS", fileUri);
     }
-  }
-
-  private postMessage(message: any): void {
-    this.panel.webview.postMessage(message);
-  }
-
-  private getNonce(): string {
-    let text = '';
-    const possible = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    for (let i = 0; i < 32; i++) {
-      text += possible.charAt(Math.floor(Math.random() * possible.length));
-    }
-    return text;
   }
 
   private dispose(): void {

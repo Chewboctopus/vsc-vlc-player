@@ -1,0 +1,59 @@
+{
+  "name": "vsc-vlc-player",
+  "displayName": "VLC Media Player for ProRes",
+  "description": "Play ProRes MOV files and other video formats using VLC directly in VSCode",
+  "version": "0.1.0",
+  "publisher": "chewboctopus",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Visualization",
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:vsc-vlc-player.openPlayer",
+    "onLanguage:mov"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "vsc-vlc-player.openPlayer",
+        "title": "Open in VLC Player",
+        "when": "resourceExtname =~ /\\.(mov|mp4|mkv|m4v|avi|flv|wmv)$/i"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "vsc-vlc-player.openPlayer",
+        "key": "ctrl+alt+v",
+        "when": "resourceExtname =~ /\\.(mov|mp4|mkv|m4v|avi|flv|wmv)$/i"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "vsc-vlc-player.openPlayer",
+          "group": "navigation",
+          "when": "resourceExtname =~ /\\.(mov|mp4|mkv|m4v|avi|flv|wmv)$/i"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "pretest": "npm run compile && npm run lint",
+    "lint": "eslint src --ext ts"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.80.0",
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "uuid": "^9.0.0"
+  }
+}

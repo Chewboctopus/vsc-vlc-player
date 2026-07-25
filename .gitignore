@@ -1,0 +1,36 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
+
+# Dependencies
+node_modules
+dist
+out
+
+# Misc
+.DS_Store
+*.pem
+
+# IDE
+.vscode-test
+*.vsix
+
+# Optional npm cache directory
+.npm
+
+# Optional eslint cache
+.eslintcache
+
+# Compiled files
+*.js
+*.js.map
+*.d.ts
+
+# Except for launch and tasks configs
+!.vscode/launch.json
+!.vscode/tasks.json
